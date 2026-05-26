@@ -1,0 +1,168 @@
+
+<style>
+  .rm-wrap { padding: 1.5rem 0; font-family: var(--font-sans); }
+  .rm-title { font-size: 18px; font-weight: 500; color: var(--color-text-primary); margin: 0 0 4px; }
+  .rm-sub { font-size: 13px; color: var(--color-text-secondary); margin: 0 0 1.5rem; }
+  .rm-grid { display: grid; grid-template-columns: 56px repeat(5, 1fr); grid-template-rows: repeat(5, 1fr) 48px; gap: 3px; width: 100%; }
+  .rm-cell {
+    border-radius: 6px;
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    cursor: default; transition: filter 0.15s;
+    min-height: 66px;
+    position: relative;
+  }
+  .rm-cell:hover { filter: brightness(1.08); }
+  .rm-score { font-size: 20px; font-weight: 500; letter-spacing: -0.5px; }
+  .rm-band { font-size: 10px; font-weight: 500; letter-spacing: 0.5px; text-transform: uppercase; margin-top: 2px; opacity: 0.85; }
+  .rm-axis-y { display: flex; align-items: center; justify-content: flex-end; padding-right: 8px; }
+  .rm-axis-y-label { font-size: 12px; font-weight: 500; color: var(--color-text-secondary); text-align: right; line-height: 1.2; }
+  .rm-axis-x { display: flex; align-items: flex-start; justify-content: center; padding-top: 6px; }
+  .rm-axis-x-label { font-size: 12px; font-weight: 500; color: var(--color-text-secondary); text-align: center; line-height: 1.2; }
+  .rm-corner { display: flex; align-items: center; justify-content: center; }
+  .rm-legend { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 1.25rem; }
+  .rm-legend-item { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--color-text-secondary); }
+  .rm-legend-swatch { width: 12px; height: 12px; border-radius: 3px; flex-shrink: 0; }
+  .rm-axis-title-y {
+    writing-mode: vertical-rl;
+    text-orientation: mixed;
+    transform: rotate(180deg);
+    font-size: 11px; font-weight: 500;
+    color: var(--color-text-tertiary);
+    letter-spacing: 0.8px; text-transform: uppercase;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .rm-axis-title-x {
+    font-size: 11px; font-weight: 500;
+    color: var(--color-text-tertiary);
+    letter-spacing: 0.8px; text-transform: uppercase;
+    display: flex; align-items: center; justify-content: center;
+    padding-top: 2px;
+  }
+  .rm-tooltip {
+    position: fixed; background: var(--color-background-primary);
+    border: 0.5px solid var(--color-border-primary);
+    border-radius: 8px; padding: 10px 14px;
+    font-size: 13px; color: var(--color-text-primary);
+    pointer-events: none; opacity: 0; transition: opacity 0.1s;
+    z-index: 100; max-width: 220px; line-height: 1.5;
+  }
+  .rm-tooltip strong { display: block; font-size: 14px; margin-bottom: 2px; }
+</style>
+
+<div class="rm-wrap">
+  <h2 class="sr-only" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">5×5 Risk Matrix showing risk scores from 1 to 25 across likelihood and consequence dimensions</h2>
+  <p class="rm-title">5×5 Risk matrix</p>
+  <p class="rm-sub">Risk score = Likelihood × Consequence — hover any cell for detail</p>
+
+  <div style="display: flex; gap: 12px; align-items: flex-start;">
+    <div class="rm-axis-title-y" style="width: 18px; height: 390px;">Likelihood →</div>
+
+    <div style="flex: 1;">
+      <div class="rm-grid" id="matrixGrid"></div>
+    </div>
+  </div>
+
+  <div style="padding-left: 30px; margin-top: 4px;">
+    <div class="rm-axis-title-x" style="text-align:center;">← Consequence →</div>
+  </div>
+
+  <div class="rm-legend" style="margin-top: 1.25rem; padding-left: 30px;" id="legend"></div>
+</div>
+
+<div class="rm-tooltip" id="tooltip"></div>
+
+<script>
+const bands = [
+  { min: 20, max: 25, label: "Very High", short: "VH", bg: "#7B1C1C", text: "#FECACA", action: "Stop / remediate immediately" },
+  { min: 12, max: 19, label: "High",      short: "H",  bg: "#92370D", text: "#FED7AA", action: "Mandatory action required" },
+  { min: 6,  max: 11, label: "Medium",    short: "M",  bg: "#92640A", text: "#FEF08A", action: "ALARP review required" },
+  { min: 3,  max: 5,  label: "Low",       short: "L",  bg: "#15522E", text: "#BBF7D0", action: "Monitor, review periodically" },
+  { min: 1,  max: 2,  label: "Very Low",  short: "VL", bg: "#14412B", text: "#D1FAE5", action: "Acceptable — document and retain" },
+];
+
+const likLabels = [
+  ["5", "Almost certain", ">1/yr"],
+  ["4", "Likely", "1 in 1–10 yr"],
+  ["3", "Possible", "1 in 10–100 yr"],
+  ["2", "Unlikely", "1 in 100–1k yr"],
+  ["1", "Rare", "<1 in 1k yr"],
+];
+const conLabels = [
+  ["1", "Negligible"],
+  ["2", "Minor"],
+  ["3", "Moderate"],
+  ["4", "Major"],
+  ["5", "Catastrophic"],
+];
+
+function getBand(score) {
+  return bands.find(b => score >= b.min && score <= b.max);
+}
+
+const grid = document.getElementById('matrixGrid');
+const tooltip = document.getElementById('tooltip');
+
+function showTip(e, lik, con, score, band) {
+  tooltip.innerHTML = `<strong>${band.label} risk — score ${score}</strong>
+    Likelihood ${lik[0]} (${lik[1]})<br>
+    Consequence ${con[0]} (${con[1]})<br>
+    <span style="margin-top:4px; display:block; opacity:0.8;">${band.action}</span>`;
+  tooltip.style.opacity = '1';
+  moveTip(e);
+}
+function moveTip(e) {
+  const x = e.clientX + 14, y = e.clientY - 10;
+  tooltip.style.left = Math.min(x, window.innerWidth - 240) + 'px';
+  tooltip.style.top = y + 'px';
+}
+function hideTip() { tooltip.style.opacity = '0'; }
+
+for (let row = 0; row < 5; row++) {
+  const lik = likLabels[row];
+  const likVal = 5 - row;
+
+  const yAxisCell = document.createElement('div');
+  yAxisCell.className = 'rm-axis-y';
+  yAxisCell.innerHTML = `<div class="rm-axis-y-label"><span style="font-size:14px;font-weight:500;color:var(--color-text-primary)">${lik[0]}</span><br>${lik[1]}</div>`;
+  grid.appendChild(yAxisCell);
+
+  for (let col = 0; col < 5; col++) {
+    const con = conLabels[col];
+    const conVal = col + 1;
+    const score = likVal * conVal;
+    const band = getBand(score);
+
+    const cell = document.createElement('div');
+    cell.className = 'rm-cell';
+    cell.style.background = band.bg;
+    cell.innerHTML = `<span class="rm-score" style="color:${band.text}">${score}</span><span class="rm-band" style="color:${band.text}">${band.short}</span>`;
+    cell.setAttribute('role', 'gridcell');
+    cell.setAttribute('aria-label', `Likelihood ${likVal}, Consequence ${conVal}, Score ${score}, ${band.label} risk`);
+
+    cell.addEventListener('mousemove', e => { showTip(e, lik, con, score, band); moveTip(e); });
+    cell.addEventListener('mouseleave', hideTip);
+
+    grid.appendChild(cell);
+  }
+}
+
+const xRowCorner = document.createElement('div');
+xRowCorner.className = 'rm-corner';
+grid.appendChild(xRowCorner);
+
+conLabels.forEach(con => {
+  const xCell = document.createElement('div');
+  xCell.className = 'rm-axis-x';
+  xCell.innerHTML = `<div class="rm-axis-x-label"><span style="font-size:14px;font-weight:500;color:var(--color-text-primary)">${con[0]}</span><br>${con[1]}</div>`;
+  grid.appendChild(xCell);
+});
+
+const legend = document.getElementById('legend');
+bands.forEach(b => {
+  const item = document.createElement('div');
+  item.className = 'rm-legend-item';
+  item.innerHTML = `<span class="rm-legend-swatch" style="background:${b.bg}"></span><span><strong style="color:var(--color-text-primary)">${b.label}</strong> — ${b.action}</span>`;
+  legend.appendChild(item);
+});
+</script>
